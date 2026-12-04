@@ -35,6 +35,15 @@ describe("isEnvFile", () => {
 })
 
 describe("parseEnvContent", () => {
+  test("should strip the export prefix from keys", () => {
+    const content = `export KEY1=value1
+export   KEY2="value2"`
+    expect(parseEnvContent(content)).toEqual({
+      KEY1: "value1",
+      KEY2: "value2",
+    })
+  })
+
   test("should parse basic key-value pairs", () => {
     const content = `KEY1=value1
 KEY2=value2`
@@ -92,8 +101,7 @@ ANOTHER_KEY=another_value`
     })
   })
 
-  test("should handle multi-line values (current limitation: breaks them)", () => {
-    // This test documents that multi-line values are NOT properly supported
+  test("should handle multi-line quoted values", () => {
     const content = `SINGLE_LINE="This is fine"
 MULTI_LINE="This is line 1
 This is line 2
@@ -102,10 +110,10 @@ NEXT_KEY=value`
 
     const result = parseEnvContent(content)
 
-    // Current behavior: only gets first line of multi-line value
     expect(result.SINGLE_LINE).toBe("This is fine")
-    expect(result.MULTI_LINE).toBe("This is line 1")
-    // The other lines are lost/treated as malformed
+    expect(result.MULTI_LINE).toBe(
+      "This is line 1\nThis is line 2\nThis is line 3"
+    )
     expect(result["This is line 2"]).toBeUndefined()
     expect(result.NEXT_KEY).toBe("value")
   })
@@ -146,6 +154,31 @@ NEXT_KEY=value`
 })
 
 describe("mergeEnvContent", () => {
+  test("should preserve quotes on appended values", () => {
+    const existing = `KEY1=value1`
+    const newContent = `APP_NAME="My App"
+DATABASE_URL="postgres://user:pass@host/db#fragment"
+SECRET='single quoted'`
+    const result = mergeEnvContent(existing, newContent)
+    expect(result).toBe(`KEY1=value1
+
+APP_NAME="My App"
+DATABASE_URL="postgres://user:pass@host/db#fragment"
+SECRET='single quoted'
+`)
+  })
+
+  test("should treat `export KEY` as the same key as `KEY`", () => {
+    const existing = `export KEY1=existing_value`
+    const newContent = `KEY1=new_value
+export KEY2=value2`
+    const result = mergeEnvContent(existing, newContent)
+    expect(result).toBe(`export KEY1=existing_value
+
+export KEY2=value2
+`)
+  })
+
   test("should append only new keys", () => {
     const existing = `KEY1=value1`
     const newContent = `KEY2=value2`
@@ -250,7 +283,7 @@ KEY4=value4
 `)
   })
 
-  test("should handle multi-line values in merge (current limitation)", () => {
+  test("should handle multi-line values in merge", () => {
     const existing = `EXISTING_KEY=existing_value`
     const newContent = `MULTI_LINE_KEY="Line 1
 Line 2
@@ -259,20 +292,21 @@ SIMPLE_KEY=simple`
 
     const result = mergeEnvContent(existing, newContent)
 
-    // Current behavior: only the first line is added
     expect(result).toBe(`EXISTING_KEY=existing_value
 
-MULTI_LINE_KEY=Line 1
+MULTI_LINE_KEY="Line 1
+Line 2
+Line 3"
 SIMPLE_KEY=simple
 `)
-
-    // The multi-line value is broken
-    expect(result).not.toContain("Line 2")
-    expect(result).not.toContain("Line 3")
   })
 })
 
 describe("getNewEnvKeys", () => {
+  test("should not report exported keys that already exist", () => {
+    expect(getNewEnvKeys(`export KEY1=a`, `KEY1=b\nKEY2=c`)).toEqual(["KEY2"])
+  })
+
   test("should identify new keys", () => {
     const existing = `KEY1=value1
 KEY2=value2`
